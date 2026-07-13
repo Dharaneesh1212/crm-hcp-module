@@ -7,3 +7,7 @@ langchain
 langgraph
 langchain-groq
 python-dotenv
+python-multipart
+pandas
+openpyxl
+python-docx

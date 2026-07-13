@@ -25,6 +25,9 @@ class InteractionResponse(InteractionBase):
     summary: Optional[str] = None
     crm_summary: Optional[str] = None
     extracted_entities: Optional[Dict[str, Any]] = None
+    key_discussion_points: Optional[list] = None
+    next_recommended_action: Optional[str] = None
+    follow_up_suggestion: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -34,3 +37,4 @@ class InteractionResponse(InteractionBase):
 class ChatRequest(BaseModel):
     message: str
     current_form_state: dict = {}
+    thread_id: Optional[str] = "default_thread"

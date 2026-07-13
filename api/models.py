@@ -18,5 +18,8 @@ class Interaction(Base):
     summary = Column(Text, nullable=True)
     crm_summary = Column(Text, nullable=True)
     extracted_entities = Column(JSON, nullable=True)
+    key_discussion_points = Column(JSON, nullable=True)
+    next_recommended_action = Column(Text, nullable=True)
+    follow_up_suggestion = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

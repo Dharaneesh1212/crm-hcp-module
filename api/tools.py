@@ -25,9 +25,12 @@ class LogInteractionInput(BaseModel):
     interaction_status: str = Field(description="Determined status of the interaction")
     reason: str = Field(description="Reason for Hold or Rejected status")
     crm_summary: str = Field(default="", description="CRM Summary if already generated")
+    key_discussion_points: list = Field(default=[], description="List of key discussion points")
+    next_recommended_action: str = Field(default="", description="Next recommended action")
+    follow_up_suggestion: str = Field(default="", description="Follow-up suggestion")
 
 @tool("log_interaction", args_schema=LogInteractionInput)
-def log_interaction_tool(hcp_name: str, interaction_type: str, date: str, time: str, product_discussed: str, discussion_notes: str, interaction_status: str = "", reason: str = "", crm_summary: str = "") -> str:
+def log_interaction_tool(hcp_name: str, interaction_type: str, date: str, time: str, product_discussed: str, discussion_notes: str, interaction_status: str = "", reason: str = "", crm_summary: str = "", key_discussion_points: list = [], next_recommended_action: str = "", follow_up_suggestion: str = "") -> str:
     """Captures interaction data, auto-fills structured form, and saves new interaction to database."""
     db: Session = SessionLocal()
     try:
@@ -42,6 +45,9 @@ def log_interaction_tool(hcp_name: str, interaction_type: str, date: str, time: 
             reason=reason,
             summary=crm_summary,
             crm_summary=crm_summary,
+            key_discussion_points=key_discussion_points,
+            next_recommended_action=next_recommended_action,
+            follow_up_suggestion=follow_up_suggestion,
             extracted_entities={}
         )
         db.add(new_interaction)
@@ -174,7 +180,7 @@ class SummaryInput(BaseModel):
 
 @tool("generate_crm_summary", args_schema=SummaryInput)
 def generate_crm_summary_tool(hcp_name: str, interaction_type: str, product_discussed: str, discussion_notes: str, interaction_status: str, reason: str) -> str:
-    """Generates a concise professional CRM summary of the interaction."""
+    """Generates a concise professional CRM summary and insights of the interaction."""
     llm = get_llm()
     prompt = f"""Generate a concise, professional CRM summary of the following interaction suitable for storing in the CRM:
 HCP Name: {hcp_name}
@@ -184,14 +190,43 @@ Discussion Notes: {discussion_notes}
 Status: {interaction_status}
 Reason: {reason}
 
-Return ONLY the summary text paragraph without quotes or extra text."""
-    summary = llm.invoke(prompt).content
-    return summary
+Return ONLY a valid JSON object with the following keys:
+- "crm_summary": (string) concise professional summary paragraph
+- "key_discussion_points": (list of strings) up to 3 bullet points of what was discussed
+- "next_recommended_action": (string) one recommended action to take next
+- "follow_up_suggestion": (string) suggestion for follow-up date and topic
+"""
+    try:
+        response = llm.invoke(prompt).content.strip()
+        if response.startswith("```json"):
+            response = response.split("```json")[1].split("```")[0].strip()
+        elif response.startswith("```"):
+            response = response.split("```")[1].strip()
+        
+        parsed = json.loads(response)
+        return json.dumps(parsed)
+    except Exception as e:
+        return json.dumps({
+            "crm_summary": "Error generating summary.",
+            "key_discussion_points": [],
+            "next_recommended_action": "",
+            "follow_up_suggestion": ""
+        })
+
+class SubmitResponseInput(BaseModel):
+    assistant_response: str = Field(description="Your conversational reply to the user in text.")
+    structured_data: dict = Field(description="The updated form fields based on the entire conversation context.")
+
+@tool("submit_response", args_schema=SubmitResponseInput)
+def submit_response_tool(assistant_response: str, structured_data: dict) -> str:
+    """Use this tool to submit your final response to the user."""
+    return "Response submitted."
 
 tools = [
     log_interaction_tool,
     edit_interaction_tool,
     classify_interaction_status_tool,
     validate_interaction_tool,
-    generate_crm_summary_tool
+    generate_crm_summary_tool,
+    submit_response_tool
 ]

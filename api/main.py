@@ -16,6 +16,8 @@ from agent import agent_executor
 from langchain_core.messages import HumanMessage
 import groq
 
+from routers import dashboard, import_api, interactions
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(dashboard.router)
+app.include_router(import_api.router)
+app.include_router(interactions.router)
+
 @app.post("/api/chat")
 async def chat_with_agent(request: schemas.ChatRequest):
     try:
@@ -38,23 +44,23 @@ async def chat_with_agent(request: schemas.ChatRequest):
             "messages": [HumanMessage(content=request.message)],
             "form_state": request.current_form_state
         }
-        result = agent_executor.invoke(inputs)
+        config = {"configurable": {"thread_id": request.thread_id or "default_thread"}}
+        result = agent_executor.invoke(inputs, config=config)
         last_message = result["messages"][-1]
         
-        # Parse the JSON response
-        content = last_message.content.strip()
-        if content.startswith("```json"):
-            content = content.split("```json")[1].split("```")[0].strip()
-        elif content.startswith("```"):
-            content = content.split("```")[1].strip()
-            
-        try:
-            parsed = json.loads(content)
-            assistant_response = parsed.get("assistant_response", "I could not generate a response.")
-            structured_data = parsed.get("structured_data", request.current_form_state)
-        except Exception as e:
-            assistant_response = content
-            structured_data = request.current_form_state
+        # Parse the structured response
+        assistant_response = "I could not generate a response."
+        structured_data = request.current_form_state
+        
+        if hasattr(last_message, "tool_calls") and last_message.tool_calls:
+            for tc in last_message.tool_calls:
+                if tc["name"] == "submit_response":
+                    assistant_response = tc["args"].get("assistant_response", assistant_response)
+                    structured_data = tc["args"].get("structured_data", structured_data)
+                    break
+        else:
+            # Fallback in case it outputs raw text
+            assistant_response = last_message.content
             
         return {
             "assistant_response": assistant_response,
@@ -89,29 +95,3 @@ async def chat_with_agent(request: schemas.ChatRequest):
             }
         )
 
-@app.post("/api/interactions", response_model=schemas.InteractionResponse)
-def create_interaction_api(interaction: schemas.InteractionCreate, db: Session = Depends(get_db)):
-    from tools import log_interaction_tool
-    try:
-        result = log_interaction_tool.invoke({
-            "hcp_name": interaction.hcp_name,
-            "interaction_type": interaction.interaction_type,
-            "date": interaction.date,
-            "time": interaction.time,
-            "product_discussed": interaction.product_discussed,
-            "discussion_notes": interaction.discussion_notes,
-            "interaction_status": interaction.interaction_status,
-            "reason": interaction.reason
-        })
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Tool error: {str(e)}")
-    
-    db_interaction = db.query(models.Interaction).order_by(models.Interaction.id.desc()).first()
-    if not db_interaction:
-        raise HTTPException(status_code=500, detail="Failed to save interaction")
-    
-    return db_interaction
-
-@app.get("/api/interactions")
-def get_interactions(db: Session = Depends(get_db)):
-    return db.query(models.Interaction).order_by(models.Interaction.created_at.desc()).all()

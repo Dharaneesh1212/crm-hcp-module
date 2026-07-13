@@ -5,6 +5,7 @@ from typing import TypedDict, Annotated, Sequence
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage, SystemMessage
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
+from langgraph.checkpoint.memory import MemorySaver
 from langchain_groq import ChatGroq
 from tools import tools
 import config
@@ -30,35 +31,30 @@ Your job is to gather info about HCP interactions and fill out the structured fo
 Today's Date: {current_date}
 Current Time: {current_time}
 
-CRITICAL INSTRUCTION: When you are responding to the user (i.e. not calling a tool), you MUST ALWAYS output your response as a valid JSON object with EXACTLY two keys:
-1. "assistant_response": Your conversational reply to the user in text.
-2. "structured_data": A dictionary containing the updated form fields based on the entire conversation context. It must contain exactly these keys (use empty strings "" if unknown): 
+CRITICAL INSTRUCTION: To reply to the user, you MUST call the `submit_response` tool. It takes two arguments:
+1. "assistant_response": Your conversational reply in text.
+2. "structured_data": A dictionary containing the updated form fields. Must contain:
    - "hcp_name"
-   - "interaction_type" (MUST infer from conversation. Examples: "visited" -> "Visit", "phone call" -> "Phone", "online meeting" -> "Virtual", "met at hospital" -> "In-person")
-   - "date" (MUST be normalized to YYYY-MM-DD format. Convert words like 'today', 'tomorrow', 'yesterday' to actual ISO dates)
-   - "time" (MUST be normalized to 24-hour HH:MM format. Convert '3:30 PM' to '15:30')
+   - "interaction_type" (MUST match exactly one of: "Visit", "In-person", "Virtual", "Email", "Phone")
+   - "date" (Format: YYYY-MM-DD)
+   - "time" (Format: HH:MM 24-hour)
    - "product_discussed"
-   - "discussion_notes" (MUST capture concise, professional notes about the important points discussed. DO NOT copy the entire conversation. E.g. 'Discussed CardioPlus. HCP requested additional clinical evidence.')
+   - "discussion_notes"
    - "interaction_status"
    - "reason"
    - "crm_summary"
    - "follow_up"
 
-If the user provides new information, update the relevant fields in "structured_data". Preserve previously extracted information from the Current form state. Do not overwrite previously extracted values with null or empty strings if they were already present.
+If the user provides new information, update the relevant fields in "structured_data". Preserve previously extracted information.
 
-CRITICAL WORKFLOW INSTRUCTIONS:
-1. When the user provides new information about the interaction, you MUST call the `classify_interaction_status` tool with the conversation context to determine the status and reason. Update the "interaction_status" and "reason" fields in "structured_data" with the result.
+CRITICAL WORKFLOW INSTRUCTIONS (MUST BE FOLLOWED IN ORDER):
+1. If you need to determine the status, FIRST call the `classify_interaction_status` tool. DO NOT call `submit_response` in the same turn. Wait for the tool result to come back in the next turn. THEN update "interaction_status" in `structured_data` and call `submit_response`.
+2. To validate, call `validate_interaction`. If invalid, ask the user for missing fields via `submit_response`.
+3. If valid, call `generate_crm_summary`. Wait for the result in the next turn.
+4. Once you have the summary, call `log_interaction` to save to the database. Wait for the result.
+5. Finally, in the NEXT turn, call `submit_response` to confirm to the user that it was saved, and include the summary.
 
-2. Once the user indicates they want to save/log the interaction, or you have collected a significant amount of information, you MUST call the `validate_interaction` tool.
-3. If the tool returns `is_valid: false`, use the `assistant_prompt` to ask the user for the missing fields in your `assistant_response`.
-4. If the tool returns `is_valid: true`, you MUST call the `generate_crm_summary` tool.
-5. After generating the summary, you MUST call the `log_interaction` tool to save the interaction into the CRM, passing the `crm_summary` that was generated.
-6. In your `assistant_response`, confirm to the user that the interaction was successfully saved AND include the generated CRM summary exactly as follows:
-
-✅ Interaction saved successfully.
-
-**CRM Summary:**
-[Insert the generated summary here]
+NEVER call `submit_response` in the same message as another tool. `submit_response` must always be the ONLY tool called in its turn.
 
 Current form state: {json.dumps(state.get("form_state", {}))}
 """
@@ -104,6 +100,11 @@ def should_continue(state: AgentState):
     messages = state["messages"]
     last_message = messages[-1]
     if hasattr(last_message, "tool_calls") and last_message.tool_calls:
+        non_submit_tools = [tc for tc in last_message.tool_calls if tc["name"] != "submit_response"]
+        if non_submit_tools:
+            return "tools"
+        if any(tc["name"] == "submit_response" for tc in last_message.tool_calls):
+            return END
         return "tools"
     return END
 
@@ -119,4 +120,5 @@ graph_builder.add_conditional_edges(
 )
 graph_builder.set_entry_point("agent")
 
-agent_executor = graph_builder.compile()
+memory = MemorySaver()
+agent_executor = graph_builder.compile(checkpointer=memory)
