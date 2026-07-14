@@ -120,17 +120,17 @@ Output ONLY valid JSON in this exact format:
 
 # Tool 4: Interaction Validation
 class ValidationInput(BaseModel):
-    hcp_name: str = Field(description="Name of the HCP")
-    interaction_type: str = Field(description="Type of interaction")
-    date: str = Field(description="Date")
-    time: str = Field(description="Time")
-    product_discussed: str = Field(description="Product Discussed")
-    discussion_notes: str = Field(description="Discussion Notes")
-    interaction_status: str = Field(description="Interaction Status")
-    reason: str = Field(description="Reason")
+    hcp_name: Optional[str] = Field(default="", description="Name of the HCP")
+    interaction_type: Optional[str] = Field(default="", description="Type of interaction")
+    date: Optional[str] = Field(default="", description="Date")
+    time: Optional[str] = Field(default="", description="Time")
+    product_discussed: Optional[str] = Field(default="", description="Product Discussed")
+    discussion_notes: Optional[str] = Field(default="", description="Discussion Notes")
+    interaction_status: Optional[str] = Field(default="", description="Interaction Status")
+    reason: Optional[str] = Field(default="", description="Reason")
 
 @tool("validate_interaction", args_schema=ValidationInput)
-def validate_interaction_tool(hcp_name: str, interaction_type: str, date: str, time: str, product_discussed: str, discussion_notes: str, interaction_status: str, reason: str) -> str:
+def validate_interaction_tool(hcp_name: str = "", interaction_type: str = "", date: str = "", time: str = "", product_discussed: str = "", discussion_notes: str = "", interaction_status: str = "", reason: str = "") -> str:
     """Validates that all required fields are present before saving an interaction."""
     missing = []
     if not hcp_name: missing.append("HCP Name")
